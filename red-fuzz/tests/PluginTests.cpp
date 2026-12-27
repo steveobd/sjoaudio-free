@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "core/FuzzPedal.h"
+#include "ui/RenderedPanelArt.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -193,7 +194,7 @@ void testActivityAndState()
     expectBetween ("saved settings are restored, difference", difference, 0.0, 1.0e-5);
 }
 
-const std::pair<const char*, const char*> kDials[] { { "Sustain", ParameterIds::sustain }, { "Tone", ParameterIds::tone },
+const std::pair<const char*, const char*> kDials[] { { "Sustain", ParameterIds::sustain }, { "Tone", ParameterIds::tone }, { "Mids", ParameterIds::mids },
                                                      { "Tube", ParameterIds::tube }, { "Volume", ParameterIds::volume } };
 
 float valueOf (juce::AudioProcessor& plugin, const juce::String& id)
@@ -240,6 +241,71 @@ void testControls()
     }
 }
 
+void testPictures()
+{
+    const RenderedPanelArt art;
+    const auto panel = art.getArea (PanelParts::background);
+    expectBetween ("panel width", panel.getWidth(), 500, 500);
+    expectBetween ("lamp and switch pictures", art.getFrameCount (PanelParts::footswitch), 4, 4);
+
+    for (const juce::String part : { PanelParts::background, PanelParts::glow, PanelParts::footswitch, ParameterIds::sustain,
+                                     ParameterIds::tone, ParameterIds::mids, ParameterIds::tube, ParameterIds::volume })
+    {
+        const auto area = art.getArea (part);
+        auto bad = panel.contains (area) && ! area.isEmpty() ? 0 : 1;
+        for (int i = 0; i < art.getFrameCount (part); ++i)
+        {
+            const auto picture = art.loadFrame (part, i);
+            bad += picture.getWidth() * area.getHeight() == picture.getHeight() * area.getWidth() && picture.getWidth() >= area.getWidth() ? 0 : 1;
+        }
+        expectBetween (part + " has all its pictures, wrong ones", art.getFrameCount (part) > 0 ? bad : -1, 0, 0);
+    }
+}
+
+// Mean difference between two pictures, from 0 to 1, inside one component.
+double change (juce::Component& editor, juce::Component& part, const std::function<void()>& action)
+{
+    const auto area = editor.getLocalArea (&part, part.getLocalBounds());
+    const auto before = editor.createComponentSnapshot (area);
+    action();
+    const auto after = editor.createComponentSnapshot (area);
+    auto sum = 0.0;
+    for (int y = 0; y < before.getHeight(); ++y)
+        for (int x = 0; x < before.getWidth(); ++x)
+            sum += std::abs (before.getPixelAt (x, y).getPerceivedBrightness() - after.getPixelAt (x, y).getPerceivedBrightness());
+    return sum / (before.getWidth() * before.getHeight());
+}
+
+void testPictureFollowsControls()
+{
+    auto plugin = makePlugin (48000.0);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (plugin->createEditorAndMakeActive());
+    for (const auto& [title, id] : kDials)
+        if (auto* dial = findSlider (*editor, title))
+        {
+            dial->setValue (0.0, juce::sendNotificationSync);
+            expectBetween (juce::String (title) + " knob turns on screen", change (*editor, *dial, [d = dial] { d->setValue (10.0, juce::sendNotificationSync); }), 0.01, 1.0);
+        }
+    if (auto* footswitch = findButton (*editor, "Bypass"))
+        expectBetween ("lamp goes out on bypass", change (*editor, *footswitch, [footswitch] { footswitch->setToggleState (true, juce::sendNotificationSync); }), 0.002, 1.0);
+}
+
+void testDrawingSpeed()
+{
+    auto plugin = makePlugin (48000.0);
+    const auto start = juce::Time::getMillisecondCounterHiRes();
+    std::unique_ptr<juce::AudioProcessorEditor> editor (plugin->createEditorAndMakeActive());
+    expectBetween ("opening the window, ms", juce::Time::getMillisecondCounterHiRes() - start, 0.0, 500.0);
+
+    const RenderedPanelArt art;
+    const auto tube = art.getArea (PanelParts::glow);
+    constexpr int repeats = 30;
+    const auto drawing = juce::Time::getMillisecondCounterHiRes();
+    for (int i = 0; i < repeats; ++i)
+        editor->createComponentSnapshot (tube, true, 2.0f);
+    expectBetween ("redrawing the tube, ms", (juce::Time::getMillisecondCounterHiRes() - drawing) / repeats, 0.0, 15.0);
+}
+
 void testSpeed()
 {
     auto plugin = makePlugin (48000.0);
@@ -251,11 +317,12 @@ void testSpeed()
     expectBetween ("CPU % of one core, stereo at 48 kHz", (juce::Time::getMillisecondCounterHiRes() - start) / 50.0, 0.0, 25.0);
 }
 
-void saveInterface (const juce::String& path, float tube)
+void saveInterface (const juce::String& path, float tube, double windowScale)
 {
     auto plugin = makePlugin (48000.0);
     set (*plugin, ParameterIds::tube, tube);
     std::unique_ptr<juce::AudioProcessorEditor> editor (plugin->createEditorAndMakeActive());
+    editor->setSize (juce::roundToInt (editor->getWidth() * windowScale), juce::roundToInt (editor->getHeight() * windowScale));
     auto audio = sine (200.0, 48000.0, 0.35f, 48000);
     process (*plugin, audio);
     CFRunLoopRunInMode (kCFRunLoopDefaultMode, 1.0, false);  // Lets the tube warm up.
@@ -274,7 +341,8 @@ int main (int argc, char** argv)
     if (argc > 1)
     {
         saveInterface (juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]).getFullPathName(),
-                       argc > 2 ? juce::String (argv[2]).getFloatValue() : 0.0f);
+                       argc > 2 ? juce::String (argv[2]).getFloatValue() : 0.0f,
+                       argc > 3 ? juce::String (argv[3]).getDoubleValue() : 1.0);
         return 0;
     }
 
@@ -289,6 +357,9 @@ int main (int argc, char** argv)
     testDefaultLevel();
     testActivityAndState();
     testControls();
+    testPictures();
+    testPictureFollowsControls();
+    testDrawingSpeed();
     testSpeed();
 
     std::printf ("\n%d failure(s)\n", failures);

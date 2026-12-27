@@ -8,7 +8,7 @@ A Russian-style fuzz pedal for Logic Pro (Audio Unit), with a 12AX7 tube stage a
 
 You need an Apple silicon Mac with macOS 12 or later.
 
-1. Download the newest `Red-Fuzz` `.pkg` file from [Releases](https://github.com/steveobd/sjoaudio/releases).
+1. Download the newest `Red-Fuzz` `.pkg` file from [Releases](https://github.com/steveobd/sjoaudio-free/releases).
 2. Open it. The installer isn't signed with an Apple certificate, so macOS will block it the first time.
 3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to the message about the installer.
 4. Follow the installer, then quit and reopen Logic Pro.
@@ -27,6 +27,7 @@ Delete `Red Fuzz.component` from `/Library/Audio/Plug-Ins/Components`, or from
 |---|---|
 | SUSTAIN | How hard the fuzz is driven. |
 | TONE | Bass to treble. In the middle it scoops the mids, as these pedals do. |
+| MIDS | Fills in the scoop above 5, or deepens it below. 5 leaves the pedal's own sound alone. |
 | TUBE | How hard the fuzz drives the tube. 0 is the plain pedal. Low settings add warmth, high ones squash and thicken. |
 | VOLUME | Sets the final level. It comes after the tube, so it doesn't change the sound. |
 | Footswitch | Turns the pedal on and off. The lamp is lit while it's on. |
@@ -59,7 +60,21 @@ This writes a `.pkg` to `dist/`. The version comes from the `project` line in `C
 rebuild first. The installer puts the plugin in `/Library/Audio/Plug-Ins/Components`. On a Mac where you also
 build the plugin, keep only one of the two copies.
 
+### Change the look
+
+The panel is a set of pictures, rendered from a 3D model in [`design/pedal.py`](design/pedal.py). You only need this if you
+change the model. With [Blender](https://www.blender.org) 5.3 installed, this gives a quick still:
+
+```bash
+blender -b --factory-startup --python-exit-code 1 --python design/pedal.py -- still.png
+```
+
+This renders every knob position into the file the plugin is built from, which takes a few minutes. Rebuild afterwards.
+
+```bash
+blender -b --factory-startup --python-exit-code 1 --python design/pedal.py -- assets/panel.zip --samples 192
+```
+
 ## Licence
 
 Copyright (C) 2026 steveobd. Licensed under the [GNU Affero General Public License v3.0](../LICENSE).
-Built with [JUCE](https://juce.com), used under the same licence.

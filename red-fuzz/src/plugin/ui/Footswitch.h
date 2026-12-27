@@ -1,23 +1,18 @@
 #pragma once
 
+#include "IPanelArt.h"
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 // The stomp switch and its lamp. The lamp is lit while the pedal is on.
-class Footswitch final : public juce::Component
+class Footswitch final : public juce::Button
 {
 public:
-    explicit Footswitch (juce::AudioProcessorValueTreeState& state);
+    Footswitch (juce::AudioProcessorValueTreeState& state, const IPanelArt& art);
 
-    void resized() override;
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 
 private:
-    class Switch final : public juce::Button
-    {
-    public:
-        Switch();
-        void paintButton (juce::Graphics&, bool highlighted, bool down) override;
-    };
-
-    Switch bypass;
+    juce::Array<juce::Image> pictures;
     juce::AudioProcessorValueTreeState::ButtonAttachment attachment;
 };

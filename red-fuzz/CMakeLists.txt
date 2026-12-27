@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest macOS the plugin runs on")
-project(RedFuzz VERSION 0.1.0 LANGUAGES C CXX OBJC OBJCXX)
+project(RedFuzz VERSION 1.0.0 LANGUAGES C CXX OBJC OBJCXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,6 +19,7 @@ add_library(redfuzz_core STATIC
     src/core/CouplingNetwork.cpp
     src/core/FuzzCircuit.cpp
     src/core/FuzzPedal.cpp
+    src/core/MidsFilter.cpp
     src/core/TransistorStage.cpp
     src/core/TubeStage.cpp)
 target_include_directories(redfuzz_core PUBLIC src)
@@ -46,6 +47,9 @@ juce_add_plugin(RedFuzz
     AU_MAIN_TYPE kAudioUnitType_Effect
     COPY_PLUGIN_AFTER_BUILD TRUE)
 
+# The interface's pictures, rendered by design/pedal.py.
+juce_add_binary_data(redfuzz_art SOURCES assets/panel.zip)
+
 target_sources(RedFuzz PRIVATE
     src/plugin/OversampledDistortion.cpp
     src/plugin/Parameters.cpp
@@ -53,6 +57,7 @@ target_sources(RedFuzz PRIVATE
     src/plugin/ui/Footswitch.cpp
     src/plugin/ui/Knob.cpp
     src/plugin/ui/PluginEditor.cpp
+    src/plugin/ui/RenderedPanelArt.cpp
     src/plugin/ui/Tube.cpp)
 target_include_directories(RedFuzz PRIVATE src/plugin)
 
@@ -62,6 +67,7 @@ target_compile_definitions(RedFuzz PUBLIC
 
 target_link_libraries(RedFuzz
     PRIVATE
+        redfuzz_art
         redfuzz_core
         juce::juce_audio_utils
         juce::juce_dsp
@@ -70,7 +76,7 @@ target_link_libraries(RedFuzz
         juce::juce_recommended_warning_flags)
 
 # Drives the whole plugin without a host. Given a .png path, it saves a picture of the interface instead;
-# a second argument from 0 to 1 turns up the tube.
+# a second argument from 0 to 1 turns up the tube, and a third scales the window.
 add_executable(redfuzz_plugin_tests tests/PluginTests.cpp)
 target_include_directories(redfuzz_plugin_tests PRIVATE $<TARGET_PROPERTY:RedFuzz,INCLUDE_DIRECTORIES>)
 target_compile_definitions(redfuzz_plugin_tests PRIVATE $<TARGET_PROPERTY:RedFuzz,COMPILE_DEFINITIONS>)

@@ -2,6 +2,7 @@
 
 #include "FuzzCircuit.h"
 #include "IDistortion.h"
+#include "MidsFilter.h"
 #include "TubeStage.h"
 
 #include <vector>
@@ -9,11 +10,14 @@
 struct FuzzPedalModel
 {
     FuzzParts fuzz {};
+    MidsFilter::Parts mids {};
     TubeStage::Parts tube {};
     TubeStage::Triode triode {};
 
     double voltsAtFullScale = 1.0;      // A guitar at -20 dBFS plays the circuit at 100 mV.
     double audioTaperMidpoint = 0.15;   // How far along its track a half-way sustain or volume control sits.
+
+    double maxMidsDb = 10.0;            // Fills the scoop level with the lows, or cuts as much.
 
     double maxTubeDrive = 6.0;
     double minTubeDrive = 0.001;        // Leaves the tube adding nothing that can be heard.
@@ -24,7 +28,7 @@ struct FuzzPedalModel
     double smoothingSeconds = 0.02;
 };
 
-// A Russian-style fuzz followed by a 12AX7 tube stage, then the volume control.
+// A Russian-style fuzz with a mids control, followed by a 12AX7 tube stage, then the volume control.
 class FuzzPedal final : public IDistortion
 {
 public:
@@ -38,8 +42,8 @@ public:
     int getLatencySamples() const override { return 0; }
 
 private:
-    struct Controls { double sustainWiper, toneWiper, tubeDrive, volume; };
-    struct Channel { FuzzCircuit fuzz; TubeStage tube; };
+    struct Controls { double sustainWiper, toneWiper, midsDb, tubeDrive, volume; };
+    struct Channel { FuzzCircuit fuzz; MidsFilter mids; TubeStage tube; };
 
     double audioTaper (double position) const;
 

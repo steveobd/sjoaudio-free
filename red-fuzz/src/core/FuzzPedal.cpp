@@ -9,7 +9,7 @@ constexpr int kControlInterval = 32;  // Samples between control updates.
 }
 
 FuzzPedal::FuzzPedal (const FuzzPedalModel& m)
-    : model (m), blank { FuzzCircuit (m.fuzz), TubeStage (m.tube, m.triode) }, rested (blank)
+    : model (m), blank { FuzzCircuit (m.fuzz), MidsFilter (m.mids), TubeStage (m.tube, m.triode) }, rested (blank)
 {
     setSettings ({});
 }
@@ -23,7 +23,7 @@ double FuzzPedal::audioTaper (double position) const
 
 void FuzzPedal::setSettings (const DistortionSettings& s)
 {
-    target = { audioTaper (s.sustain), s.tone,
+    target = { audioTaper (s.sustain), s.tone, model.maxMidsDb * (2.0 * s.mids - 1.0),
                std::max (model.minTubeDrive, model.maxTubeDrive * s.tube), audioTaper (s.volume) };
 }
 
@@ -34,6 +34,8 @@ void FuzzPedal::prepare (double sampleRate, int, int numChannels)
     rested = blank;
     rested.fuzz.setControls (target.sustainWiper, target.toneWiper);
     rested.fuzz.prepare (sampleRate);
+    rested.mids.setGainDb (target.midsDb);
+    rested.mids.prepare (sampleRate);
     rested.tube.prepare (sampleRate);
     channelStates.assign (static_cast<std::size_t> (numChannels), rested);
     reset();
@@ -62,6 +64,7 @@ void FuzzPedal::process (float* const* channels, int numChannels, int numSamples
         const auto before = current;
         follow (current.sustainWiper, target.sustainWiper);
         follow (current.toneWiper, target.toneWiper);
+        follow (current.midsDb, target.midsDb);
         follow (current.tubeDrive, target.tubeDrive);
         follow (current.volume, target.volume);
 
@@ -78,11 +81,13 @@ void FuzzPedal::process (float* const* channels, int numChannels, int numSamples
         {
             auto& state = channelStates[static_cast<std::size_t> (ch)];
             state.fuzz.setControls (current.sustainWiper, current.toneWiper);
+            state.mids.setGainDb (current.midsDb);
 
             for (int i = start; i < end; ++i)
             {
                 const auto step = static_cast<double> (i - start);
-                const auto grid = state.fuzz.process (channels[ch][i] * model.voltsAtFullScale) * (before.tubeDrive + driveStep * step);
+                const auto fuzz = state.mids.process (state.fuzz.process (channels[ch][i] * model.voltsAtFullScale));
+                const auto grid = fuzz * (before.tubeDrive + driveStep * step);
                 peak = std::max (peak, std::abs (grid));
                 channels[ch][i] = static_cast<float> (state.tube.process (grid) * (firstLevel + levelStep * step));
             }

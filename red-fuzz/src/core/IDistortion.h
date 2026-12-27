@@ -5,6 +5,7 @@ struct DistortionSettings
 {
     float sustain = 0.5f;   // Drives the clipping stages.
     float tone = 0.5f;      // Bass to treble, with a mid scoop between.
+    float mids = 0.5f;      // Deepens or fills the scoop. 0.5 leaves it alone.
     float tube = 0.0f;      // Drives the tube that follows the fuzz. 0 is the plain pedal.
     float volume = 0.5f;
 };

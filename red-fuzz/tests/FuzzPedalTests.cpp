@@ -135,6 +135,18 @@ void testToneControl()
     expectBetween ("turning tone up thins it, 100 Hz dB", gain (1.0, 100.0) - gain (0.5, 100.0), -40.0, -5.0);
 }
 
+void testMids()
+{
+    // Quiet enough to stay clean, so this is the response of the whole pedal.
+    constexpr double quiet = 1.0e-4;
+    const auto level = [] (float mids, double frequency) { return levelDb (pedal ({ 0.0f, 0.5f, mids, 0.0f, 1.0f }, frequency, quiet), frequency); };
+
+    expectNear ("mids at 5 leave the fuzz alone, dB", level (0.5f, 1000.0) - levelDb (fuzz (0.0, 0.5, 1000.0, quiet), 1000.0), 0.0, 0.01);
+    expectNear ("mids at 10 fill the scoop, 1 kHz against 200 Hz, dB", level (1.0f, 1000.0) - level (1.0f, 200.0), 0.0, 2.0);
+    expectNear ("mids at 0 deepen it by dB", level (0.5f, 1000.0) - level (0.0f, 1000.0), kModel.maxMidsDb, 0.1);
+    expectBetween ("  and hardly touch the lows, 100 Hz dB", level (0.0f, 100.0) - level (0.5f, 100.0), -1.0, 0.1);
+}
+
 void testTube()
 {
     const auto tubeAt = [] (double volts)
@@ -154,7 +166,7 @@ void testTube()
 void testPedal()
 {
     // With the tube at 0, the pedal is the fuzz on its own.
-    DistortionSettings s { 1.0f, 0.5f, 0.0f, 1.0f };
+    DistortionSettings s { 1.0f, 0.5f, 0.5f, 0.0f, 1.0f };
     const auto plain = pedal (s), circuit = fuzz (1.0, 0.5);
     for (const auto harmonic : { 1, 3, 5, 7 })
         expectNear ("tube at 0 leaves harmonic " + std::to_string (harmonic) + " alone, dB",
@@ -167,7 +179,7 @@ void testPedal()
     for (const auto sustain : { 0.2f, 1.0f })
         for (const auto tube : { 0.25f, 0.5f, 1.0f })
         {
-            const DistortionSettings off { sustain, 0.5f, 0.0f, 1.0f }, on { sustain, 0.5f, tube, 1.0f };
+            const DistortionSettings off { sustain, 0.5f, 0.5f, 0.0f, 1.0f }, on { sustain, 0.5f, 0.5f, tube, 1.0f };
             expectNear ("loudness change, sustain " + std::to_string (sustain) + ", tube " + std::to_string (tube) + ", dB",
                         rmsDb (pedal (on)) - rmsDb (pedal (off)), 0.0, 3.0);
         }
@@ -183,7 +195,7 @@ void testStability()
     for (const auto rate : { 352800.0, 384000.0, 768000.0 })
     {
         FuzzPedal p;
-        p.setSettings ({ 1.0f, 1.0f, 1.0f, 1.0f });
+        p.setSettings ({ 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
         p.prepare (rate, 512, 1);
         std::vector<float> audio (static_cast<std::size_t> (rate / 4));
         auto seed = 1u;
@@ -198,7 +210,7 @@ void testStability()
         {
             // Controls thrown from end to end while it plays.
             const auto x = start / 512 % 2 == 0 ? 0.0f : 1.0f;
-            p.setSettings ({ x, 1.0f - x, x, 1.0f });
+            p.setSettings ({ x, 1.0f - x, x, x, 1.0f });
             float* channels[] { audio.data() + start };
             p.process (channels, 1, static_cast<int> (std::min<std::size_t> (512, audio.size() - start)));
         }
@@ -233,6 +245,7 @@ int main()
     testHarmonicsMatchHardware();
     testWaveformsMatchHardware();
     testToneControl();
+    testMids();
     testTube();
     testPedal();
     testStability();

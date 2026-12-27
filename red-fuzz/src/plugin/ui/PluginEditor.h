@@ -4,6 +4,7 @@
 #include "ITubeActivitySource.h"
 #include "Knob.h"
 #include "Parameters.h"
+#include "RenderedPanelArt.h"
 #include "Tube.h"
 
 class PluginEditor final : public juce::AudioProcessorEditor
@@ -23,8 +24,10 @@ private:
         void paint (juce::Graphics&) override;
 
     private:
+        const RenderedPanelArt art;
+        const juce::Image background;
         Tube tubeOnTop;
-        Knob sustain, tone, tube, volume;
+        Knob sustain, tone, mids, tube, volume;
         Footswitch footswitch;
     };
 

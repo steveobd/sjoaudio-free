@@ -9,6 +9,7 @@ namespace ParameterIds
 {
 inline constexpr auto sustain = "sustain";
 inline constexpr auto tone = "tone";
+inline constexpr auto mids = "mids";
 inline constexpr auto tube = "tube";
 inline constexpr auto volume = "volume";
 inline constexpr auto bypass = "bypass";
@@ -29,6 +30,7 @@ public:
 private:
     const std::atomic<float>& sustain;
     const std::atomic<float>& tone;
+    const std::atomic<float>& mids;
     const std::atomic<float>& tube;
     const std::atomic<float>& volume;
     const std::atomic<float>& bypass;

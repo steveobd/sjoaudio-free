@@ -1,72 +1,37 @@
 #include "PluginEditor.h"
 
-#include "Palette.h"
-
 namespace
 {
-constexpr int kWidth = 500;
-constexpr int kHeight = 600;
 constexpr float kMinScale = 0.7f;
 constexpr float kMaxScale = 2.0f;
-constexpr float kCorner = 16.0f;
 
-const juce::Rectangle<int> kEnclosure { 24, 176, 452, 404 };
-const juce::Rectangle<int> kTubeArea { 150, 6, 200, 176 };
-const juce::Rectangle<int> kSustainArea { 36, 200, 107, 124 };
-const juce::Rectangle<int> kToneArea { 143, 200, 107, 124 };
-const juce::Rectangle<int> kTubeKnobArea { 250, 200, 107, 124 };
-const juce::Rectangle<int> kVolumeArea { 357, 200, 107, 124 };
-const juce::Rectangle<int> kNameArea { 24, 344, 452, 62 };
-const juce::Rectangle<int> kMakerArea { 24, 408, 452, 18 };
-const juce::Rectangle<int> kFootswitchArea { 200, 446, 100, 114 };
-const juce::Rectangle<int> kVersionArea { 372, 556, 88, 14 };
+// The version is written on the front side of the box, so that a new version needs no new pictures.
+const juce::Rectangle<int> kVersionArea { 362, 552, 100, 12 };
+const juce::Colour kVersionColour { 0xb3f1e3c2 };
+constexpr float kVersionHeight = 10.5f;
 }
 
 PluginEditor::Pedal::Pedal (juce::AudioProcessorValueTreeState& state, const ITubeActivitySource& tubeActivity)
-    : tubeOnTop (tubeActivity),
-      sustain (state, ParameterIds::sustain),
-      tone (state, ParameterIds::tone),
-      tube (state, ParameterIds::tube),
-      volume (state, ParameterIds::volume),
-      footswitch (state)
+    : background (art.loadFrame (PanelParts::background, 0)),
+      tubeOnTop (tubeActivity, art),
+      sustain (state, ParameterIds::sustain, art),
+      tone (state, ParameterIds::tone, art),
+      mids (state, ParameterIds::mids, art),
+      tube (state, ParameterIds::tube, art),
+      volume (state, ParameterIds::volume, art),
+      footswitch (state, art)
 {
-    setSize (kWidth, kHeight);
-
-    const std::pair<juce::Component&, juce::Rectangle<int>> layout[] {
-        { tubeOnTop, kTubeArea }, { sustain, kSustainArea }, { tone, kToneArea },
-        { tube, kTubeKnobArea }, { volume, kVolumeArea }, { footswitch, kFootswitchArea }
-    };
-
-    for (const auto& [component, area] : layout)
-    {
-        addAndMakeVisible (component);
-        component.setBounds (area);
-    }
+    setBounds (art.getArea (PanelParts::background));
+    for (auto* part : std::initializer_list<juce::Component*> { &tubeOnTop, &sustain, &tone, &mids, &tube, &volume, &footswitch })
+        addAndMakeVisible (part);
 }
 
 void PluginEditor::Pedal::paint (juce::Graphics& g)
 {
-    const auto area = getLocalBounds().toFloat();
-    g.setGradientFill ({ palette::benchTop, 0.0f, 0.0f, palette::benchBottom, 0.0f, area.getBottom(), false });
-    g.fillRect (area);
+    drawFrame (g, *this, background);
 
-    const auto box = kEnclosure.toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.5f));
-    g.fillRoundedRectangle (box.translated (0.0f, 7.0f), kCorner);
-    g.setGradientFill ({ palette::enclosureTop, 0.0f, box.getY(), palette::enclosureBottom, 0.0f, box.getBottom(), false });
-    g.fillRoundedRectangle (box, kCorner);
-    g.setColour (juce::Colours::white.withAlpha (0.16f));
-    g.drawRoundedRectangle (box.reduced (1.0f), kCorner, 1.5f);
-    g.setColour (palette::print.withAlpha (0.8f));
-    g.drawRoundedRectangle (box.reduced (9.0f), kCorner - 6.0f, 1.5f);
-
-    g.setColour (palette::print);
-    g.setFont (palette::font (56.0f).withExtraKerningFactor (0.04f));
-    g.drawText (juce::String (JucePlugin_Name).toUpperCase(), kNameArea, juce::Justification::centred, false);
-    g.setFont (palette::font (12.0f).withExtraKerningFactor (0.25f));
-    g.drawText (juce::String (JucePlugin_Manufacturer).toUpperCase(), kMakerArea, juce::Justification::centred, false);
-    g.setColour (palette::print.withAlpha (0.7f));
-    g.setFont (palette::font (10.5f));
+    g.setColour (kVersionColour);
+    g.setFont (juce::Font (juce::FontOptions (kVersionHeight, juce::Font::bold)));
     g.drawText ("v" JucePlugin_VersionString, kVersionArea, juce::Justification::centredRight, false);
 }
 
@@ -75,14 +40,15 @@ PluginEditor::PluginEditor (juce::AudioProcessor& processorToEdit, Parameters& p
 {
     addAndMakeVisible (pedal);
 
+    const auto width = static_cast<float> (pedal.getWidth()), height = static_cast<float> (pedal.getHeight());
     setResizable (true, true);
-    getConstrainer()->setFixedAspectRatio (static_cast<double> (kWidth) / kHeight);
-    setResizeLimits (juce::roundToInt (kWidth * kMinScale), juce::roundToInt (kHeight * kMinScale),
-                     juce::roundToInt (kWidth * kMaxScale), juce::roundToInt (kHeight * kMaxScale));
-    setSize (kWidth, kHeight);
+    getConstrainer()->setFixedAspectRatio (width / height);
+    setResizeLimits (juce::roundToInt (width * kMinScale), juce::roundToInt (height * kMinScale),
+                     juce::roundToInt (width * kMaxScale), juce::roundToInt (height * kMaxScale));
+    setSize (pedal.getWidth(), pedal.getHeight());
 }
 
 void PluginEditor::resized()
 {
-    pedal.setTransform (juce::AffineTransform::scale (static_cast<float> (getWidth()) / kWidth));
+    pedal.setTransform (juce::AffineTransform::scale (static_cast<float> (getWidth()) / static_cast<float> (pedal.getWidth())));
 }
