@@ -78,3 +78,4 @@ blender -b --factory-startup --python-exit-code 1 --python design/pedal.py -- as
 ## Licence
 
 Copyright (C) 2026 steveobd. Licensed under the [GNU Affero General Public License v3.0](../LICENSE).
+Built with [JUCE](https://juce.com), used under the same licence.
