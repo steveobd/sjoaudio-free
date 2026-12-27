@@ -8,7 +8,7 @@ A 1176-style FET compressor for Logic Pro (Audio Unit), with an added DIRT contr
 
 You need an Apple silicon Mac with macOS 12 or later.
 
-1. Download the newest `FET-Compressor` `.pkg` file from [Releases](https://github.com/steveobd/sjoaudio/releases).
+1. Download the newest `FET-Compressor` `.pkg` file from [Releases](https://github.com/steveobd/sjoaudio-free/releases).
 2. Open it. The installer isn't signed with an Apple certificate, so macOS will block it the first time.
 3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to the message about the installer.
 4. Follow the installer, then quit and reopen Logic Pro.
