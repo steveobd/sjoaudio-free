@@ -6,13 +6,20 @@ An LA-2A-style optical compressor for Logic Pro (Audio Unit), with an added DIRT
 
 ## Install
 
-You need an Apple silicon Mac with macOS 12 or later. There is no download yet, so build it from source as described below.
-Then quit and reopen Logic Pro, and on a track choose an audio effect slot, then
-**Audio Units > SJO Audio > Opto Compressor**.
+You need an Apple silicon Mac with macOS 12 or later.
+
+1. Download the newest `Opto-Compressor` `.pkg` file from [Releases](https://github.com/steveobd/sjoaudio-free/releases).
+2. Open it. The installer isn't signed with an Apple certificate, so macOS will block it the first time.
+3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to the message about the installer.
+4. Follow the installer, then quit and reopen Logic Pro.
+5. On a track, choose an audio effect slot, then **Audio Units > SJO Audio > Opto Compressor**.
+
+If you'd rather not open an unsigned installer, build the plugin yourself as described below.
 
 ### Uninstall
 
-Delete `Opto Compressor.component` from `~/Library/Audio/Plug-Ins/Components`. Then reopen Logic Pro.
+Delete `Opto Compressor.component` from `/Library/Audio/Plug-Ins/Components`, or from
+`~/Library/Audio/Plug-Ins/Components` if you built it yourself. Then reopen Logic Pro.
 
 ## Controls
 
