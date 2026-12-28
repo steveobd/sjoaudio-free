@@ -9,12 +9,8 @@ An LA-2A-style optical compressor for Logic Pro (Audio Unit), with an added DIRT
 You need an Apple silicon Mac with macOS 12 or later.
 
 1. Download the newest `Opto-Compressor` `.pkg` file from [Releases](https://github.com/steveobd/sjoaudio-free/releases).
-2. Open it. The installer isn't signed with an Apple certificate, so macOS will block it the first time.
-3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to the message about the installer.
-4. Follow the installer, then quit and reopen Logic Pro.
-5. On a track, choose an audio effect slot, then **Audio Units > SJO Audio > Opto Compressor**.
-
-If you'd rather not open an unsigned installer, build the plugin yourself as described below.
+2. Open it and follow the installer, then quit and reopen Logic Pro.
+3. On a track, choose an audio effect slot, then **Audio Units > SJO Audio > Opto Compressor**.
 
 ### Uninstall
 
@@ -59,6 +55,13 @@ packaging/make-installer.sh
 This writes a `.pkg` to `dist/`. The version comes from the `project` line in `CMakeLists.txt`, so raise it there and
 rebuild first. The installer puts the plugin in `/Library/Audio/Plug-Ins/Components`. On a Mac where you also
 build the plugin, keep only one of the two copies.
+
+That installer is unsigned. To sign and notarize it, you need Developer ID Application and Developer ID Installer
+certificates in your keychain, and a login saved with `xcrun notarytool store-credentials`. Then run:
+
+```bash
+SIGNING_TEAM_ID=<your team ID> NOTARY_PROFILE=<your saved login> packaging/make-installer.sh
+```
 
 ## Licence
 
