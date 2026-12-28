@@ -4,50 +4,33 @@
 
 OptoCell::OptoCell (const OptoCellModel& modelToUse) : model (modelToUse) {}
 
-void OptoCell::prepare (double newSampleRate)
+void OptoCell::prepare (double sampleRate)
 {
-    sampleRate = newSampleRate;
-    quickAttack = smoothingCoefficient (model.quickAttackSeconds, sampleRate);
-    slowAttack = smoothingCoefficient (model.slowAttackSeconds, sampleRate);
-    quickRelease = smoothingCoefficient (model.quickReleaseSeconds, sampleRate);
-    exposure = smoothingCoefficient (model.exposureSeconds, sampleRate);
+    for (size_t i = 0; i < states.size(); ++i)
+    {
+        states[i].attack = smoothingCoefficient (model.parts[i].attackSeconds, sampleRate);
+        states[i].release = smoothingCoefficient (model.parts[i].releaseSeconds, sampleRate);
+    }
     reset();
 }
 
 void OptoCell::reset()
 {
-    quickDb = 0.0f;
-    slowDb = 0.0f;
-    exposureDb = 0.0f;
+    for (auto& state : states)
+        state.reductionDb = 0.0f;
+    reductionDb = 0.0f;
     gain = 1.0f;
-    loss = 0.0f;
 }
 
 void OptoCell::advance (float targetReductionDb)
 {
-    const auto quickTarget = (1.0f - model.slowShare) * targetReductionDb;
-    quickDb += (quickTarget > quickDb ? quickAttack : quickRelease) * (quickTarget - quickDb);
-
-    const auto slowTarget = model.slowShare * targetReductionDb;
-    if (slowTarget > slowDb)
+    reductionDb = 0.0f;
+    for (size_t i = 0; i < states.size(); ++i)
     {
-        slowDb += slowAttack * (slowTarget - slowDb);
+        auto& state = states[i];
+        const auto target = model.parts[i].share * targetReductionDb;
+        state.reductionDb += (target > state.reductionDb ? state.attack : state.release) * (target - state.reductionDb);
+        reductionDb += state.reductionDb;
     }
-    else
-    {
-        const auto seconds = model.slowReleaseSeconds
-                           + model.slowReleaseExtraSeconds * exposureDb / (exposureDb + model.exposureHalfwayDb);
-        slowDb += static_cast<float> (1.0 / (seconds * sampleRate)) * (slowTarget - slowDb);
-    }
-
-    const auto reductionDb = getGainReductionDb();
-    exposureDb += exposure * (reductionDb - exposureDb);
     gain = dbToGain (-reductionDb);
-    loss = model.peakLoss * reductionDb / (reductionDb + model.peakLossHalfwayDb);
-}
-
-float OptoCell::apply (float sample) const
-{
-    const auto reduced = sample * gain;
-    return reduced / (1.0f + loss * std::abs (reduced));
 }

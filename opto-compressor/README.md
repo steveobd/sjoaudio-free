@@ -20,11 +20,11 @@ Delete `Opto Compressor.component` from `~/Library/Audio/Plug-Ins/Components`. T
 |---|---|
 | PEAK REDUCTION | Sets how much it compresses. 0 is none. |
 | GAIN | Makes up the level afterwards. |
-| COMPRESS / LIMIT | COMPRESS is about 4 to 1. LIMIT is slightly firmer, about 4.5 to 1. |
+| COMPRESS / LIMIT | COMPRESS is about 5 to 1. LIMIT is slightly firmer, about 7 to 1. |
 | DIRT | Adds saturation. 0 is the standard sound. |
 
-There are no attack or release controls, as on the hardware. The compressor reacts quickly at first and then more slowly,
-and it takes longer to let go after long or heavy compression.
+There are no attack or release controls, as on the hardware. The compressor grabs a loud sound within a few
+milliseconds. It lets go quickly at first and then more slowly, and takes longer after a sustained sound.
 
 The meter shows gain reduction. Drag the bottom-right corner to resize the window.
 

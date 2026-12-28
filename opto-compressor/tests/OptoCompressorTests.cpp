@@ -5,7 +5,6 @@
 
 #include <array>
 #include <cstdio>
-#include <deque>
 #include <limits>
 #include <numbers>
 #include <string>
@@ -13,12 +12,8 @@
 
 namespace
 {
-constexpr double kSampleRate = 96000.0;  // The rate the hardware's timing was measured at.
+constexpr double kSampleRate = 96000.0;
 constexpr double kTone = 1000.0;
-const OptoCompressorModel kModel;
-
-// Peak level of a sine at 0 dBu. The measurements put +4 dBu at -18 dBFS.
-constexpr float kZeroDbuInDbfs = -22.0f;
 
 int failures = 0;
 
@@ -42,23 +37,13 @@ void expectBetween (const std::string& what, double actual, double low, double h
 
 std::string whole (double value) { return std::to_string (static_cast<int> (value)); }
 
-struct Unit
+std::unique_ptr<ICompressor> make (const CompressorSettings& s)
 {
-    std::unique_ptr<ICompressor> compressor;
-    const IGainCell* cell;  // Owned by the compressor. Its reduction leaves out the level lost to its distortion.
-};
-
-Unit makeUnit (const CompressorSettings& s)
-{
-    auto cell = std::make_unique<OptoCell>();
-    const auto* cellView = cell.get();
-    auto c = std::make_unique<OptoCompressor> (std::move (cell), std::make_unique<TubeAmplifier>());
+    auto c = std::make_unique<OptoCompressor> (std::make_unique<OptoCell>(), std::make_unique<TubeAmplifier>());
     c->setSettings (s);
     c->prepare (kSampleRate, 1, 2);
-    return { std::move (c), cellView };
+    return c;
 }
-
-std::unique_ptr<ICompressor> make (const CompressorSettings& s) { return makeUnit (s).compressor; }
 
 float feed (ICompressor& c, float sample)
 {
@@ -112,19 +97,28 @@ double distortionPercent (const Harmonics& h)
     return 100.0 * std::sqrt (sum) / h[1];
 }
 
-using Reading = float (*) (const Unit&);
-float cellReductionDb (const Unit& unit) { return unit.cell->getGainReductionDb(); }
-float levelDropDb (const Unit& unit) { return unit.compressor->getGainReductionDb(); }
-
-float settledReductionDb (const CompressorSettings& s, float levelDb, Reading reading = cellReductionDb)
+// Averaged over a cycle, because the reduction ripples a little with the wave.
+float averageReductionDb (ICompressor& c, double frequency, float levelDb)
 {
-    const auto unit = makeUnit (s);
-    feedSine (*unit.compressor, kTone, levelDb, 2.0);
-    return reading (unit);
+    const auto cycle = static_cast<int> (kSampleRate / frequency);
+    auto sum = 0.0f;
+    for (int i = 0; i < cycle; ++i)
+    {
+        feed (c, sine (frequency, levelDb, i));
+        sum += c.getGainReductionDb();
+    }
+    return sum / static_cast<float> (cycle);
 }
 
-// Turns Peak Reduction up until the reading settles at the given gain reduction.
-CompressorSettings settingsForReduction (float reductionDb, float levelDb, Reading reading = cellReductionDb)
+float settledReductionDb (const CompressorSettings& s, float levelDb)
+{
+    const auto c = make (s);
+    feedSine (*c, kTone, levelDb, 1.0);
+    return averageReductionDb (*c, kTone, levelDb);
+}
+
+// Turns Peak Reduction up until the tone settles at the given gain reduction.
+CompressorSettings settingsForReduction (float reductionDb, float levelDb)
 {
     CompressorSettings low, high;
     high.peakReduction = 1.0f;
@@ -132,35 +126,36 @@ CompressorSettings settingsForReduction (float reductionDb, float levelDb, Readi
     {
         auto middle = low;
         middle.peakReduction = 0.5f * (low.peakReduction + high.peakReduction);
-        (settledReductionDb (middle, levelDb, reading) > reductionDb ? high : low) = middle;
+        (settledReductionDb (middle, levelDb) > reductionDb ? high : low) = middle;
     }
     return low;
 }
 
+// The expected figures in this file were measured on a reference compressor, with full scale as 0 dB.
 void testStaticCurves()
 {
-    for (const auto mode : { Mode::compress, Mode::limit })
-    {
-        const auto name = std::string (mode == Mode::compress ? "compress" : "limit");
-        CompressorSettings s;
-        s.mode = mode;
-        expectNear (name + ", Peak Reduction at 0 leaves a full-scale tone alone, dB", settledReductionDb (s, 0.0f), 0.0, 0.3);
+    for (const auto levelDb : { 0.0f, 24.0f })
+        expectNear ("Peak Reduction at 0 never compresses, tone at " + whole (levelDb) + " dBFS, dB", settledReductionDb ({}, levelDb), 0.0, 1.0e-6);
 
-        s.peakReduction = 1.0f;
-        const auto rise = 10.0 - (settledReductionDb (s, 0.0f) - settledReductionDb (s, -10.0f));
-        const auto ratio = kModel.curves[static_cast<size_t> (mode)].ratio;
-        expectNear (name + " ratio", 10.0 / rise, ratio, ratio * 0.05);
-
-        auto previous = -1.0f;
-        for (const auto peakReduction : { 0.2f, 0.4f, 0.6f, 0.8f, 1.0f })
+    constexpr std::array levels { -20.0f, -14.0f, -8.0f, -2.0f };
+    struct Reference { Mode mode; float peakReduction; std::array<double, 4> reductionDb; };
+    for (const auto& r : { Reference { Mode::compress, 0.292f, { 0.0, 0.0, 1.7, 6.0 } },
+                           Reference { Mode::compress, 0.443f, { 0.2, 3.3, 7.9, 12.7 } },
+                           Reference { Mode::compress, 0.564f, { 3.8, 8.5, 13.4, 18.2 } },
+                           Reference { Mode::compress, 0.673f, { 8.6, 13.4, 18.3, 22.8 } },
+                           Reference { Mode::limit, 0.292f, { 0.0, 0.0, 1.8, 6.2 } },
+                           Reference { Mode::limit, 0.443f, { 0.2, 3.4, 8.2, 13.4 } },
+                           Reference { Mode::limit, 0.564f, { 4.0, 8.9, 14.1, 19.5 } },
+                           Reference { Mode::limit, 0.673f, { 8.9, 14.2, 19.6, 25.0 } } })
+        for (size_t i = 0; i < levels.size(); ++i)
         {
-            s.peakReduction = peakReduction;
-            const auto reduction = settledReductionDb (s, 0.0f);
-            expectBetween (name + ", turning Peak Reduction to " + whole (100.0 * peakReduction) + " compresses more, dB added",
-                           reduction - previous, 0.5, 30.0);
-            previous = reduction;
+            CompressorSettings s;
+            s.mode = r.mode;
+            s.peakReduction = r.peakReduction;
+            expectNear (std::string (r.mode == Mode::compress ? "compress" : "limit") + ", Peak Reduction " + whole (100.0 * r.peakReduction + 0.5)
+                            + ", tone at " + whole (levels[i]) + " dBFS, reduction dB",
+                        settledReductionDb (s, levels[i]), r.reductionDb[i], 0.6);
         }
-    }
 }
 
 void testGain()
@@ -171,134 +166,99 @@ void testGain()
     expectNear ("gain is plain gain, dB", toDb (harmonics (*make (s), kTone, -50.0f, 0.5)[1]), -38.0, 0.05);
 }
 
-// The hardware measurement, repeated step by step. A 1 kHz tone jumps from -18 to -6 dBFS and back. A peak-hold
-// envelope with a 2 ms window has settled once it changes by less than a set share of its fastest change, for 10 ms.
-struct SettlingTimes { double attackMs, releaseMs; };
-
-SettlingTimes measureSettling (const CompressorSettings& s)
+// A 1 kHz tone starts from silence, stops after a while, and the recovery is followed.
+void testTiming()
 {
-    constexpr float quietDb = -18.0f, loudDb = -6.0f;
-    constexpr double sectionSeconds = 4.0, windowSeconds = 0.002, stableSeconds = 0.01;
-    constexpr double attackShare = 0.01, releaseShare = 0.001;
-    constexpr int warmUpPasses = 1;
+    struct Point { double milliseconds, reductionDb; };
+    struct Reference { double loudSeconds; std::array<Point, 3> attack; std::array<Point, 5> release; };
 
-    const auto section = static_cast<size_t> (sectionSeconds * kSampleRate);
-    const auto window = static_cast<size_t> (windowSeconds * kSampleRate);
-    auto c = make (s);
-    std::vector<float> change (3 * section);
-
-    for (int pass = 0; pass <= warmUpPasses; ++pass)
+    constexpr float levelDb = -12.4f;
+    CompressorSettings s;
+    s.peakReduction = 0.564f;
+    for (const auto& r : { Reference { 0.1, { { { 3.0, 7.4 }, { 10.0, 8.3 }, { 50.0, 9.4 } } },
+                                       { { { 20.0, 7.0 }, { 40.0, 5.6 }, { 80.0, 3.9 }, { 300.0, 1.6 }, { 1200.0, 0.4 } } } },
+                           Reference { 1.0, { { { 3.0, 7.4 }, { 10.0, 8.3 }, { 50.0, 9.4 } } },
+                                       { { { 20.0, 8.0 }, { 40.0, 6.8 }, { 80.0, 5.3 }, { 300.0, 2.6 }, { 1200.0, 0.6 } } } } })
     {
-        std::deque<std::pair<size_t, float>> held;
-        auto previous = 0.0f;
-        for (size_t i = 0; i < change.size(); ++i)
+        const auto c = make (s);
+        const auto name = ", " + whole (1000.0 * r.loudSeconds) + " ms tone, reduction dB";
+        const auto loudSamples = static_cast<int> (r.loudSeconds * kSampleRate);
+        const auto toSamples = [] (double ms) { return static_cast<int> (ms * kSampleRate / 1000.0); };
+        int i = 0;
+        for (const auto& p : r.attack)
         {
-            const auto loud = i >= section && i < 2 * section;
-            const auto out = feed (*c, sine (kTone, loud ? loudDb : quietDb, static_cast<int> (i)));
-            while (! held.empty() && held.back().second <= out)
-                held.pop_back();
-            held.emplace_back (i, out);
-            if (held.front().first + window <= i)
-                held.pop_front();
-            change[i] = std::abs (held.front().second - previous);
-            previous = held.front().second;
+            for (; i < toSamples (p.milliseconds); ++i)
+                feed (*c, sine (kTone, levelDb, i));
+            expectNear (whole (p.milliseconds) + " ms after the start" + name, c->getGainReductionDb(), p.reductionDb, 1.0);
+        }
+        for (; i < loudSamples; ++i)
+            feed (*c, sine (kTone, levelDb, i));
+
+        i = 0;
+        for (const auto& p : r.release)
+        {
+            for (; i < toSamples (p.milliseconds); ++i)
+                feed (*c, 0.0f);
+            expectNear (whole (p.milliseconds) + " ms after the end" + name, c->getGainReductionDb(), p.reductionDb, 1.0);
         }
     }
+}
 
-    auto fastest = 0.0f;
-    for (size_t i = section; i < change.size(); ++i)
-        fastest = std::max (fastest, change[i]);
-
-    const auto settledAfterMs = [&] (size_t start, double share)
+// The reference compresses 6 dB more when treble joins a bass note of the same level. This one adds less, but much
+// more than the 0 dB that following only the louder tone would give.
+void testBassAndTrebleAddUp()
+{
+    constexpr float levelDb = -14.0f;
+    CompressorSettings s;
+    s.peakReduction = 0.564f;
+    const auto reduction = [&] (float trebleShare)
     {
-        size_t stable = 0;
-        for (size_t i = start; i < change.size(); ++i)
+        const auto c = make (s);
+        auto sum = 0.0f;
+        const auto total = static_cast<int> (kSampleRate);
+        for (int i = 0; i < 2 * total; ++i)
         {
-            stable = change[i] < share * fastest ? stable + 1 : 0;
-            if (stable >= static_cast<size_t> (stableSeconds * kSampleRate))
-                return 1000.0 * static_cast<double> (i + 1 - stable - start) / kSampleRate;
+            feed (*c, sine (60.0, levelDb, i) + trebleShare * sine (3000.0, levelDb, i));
+            sum += i >= total ? c->getGainReductionDb() : 0.0f;
         }
-        return std::numeric_limits<double>::infinity();
+        return sum / static_cast<float> (total);
     };
-    return { settledAfterMs (section, attackShare), settledAfterMs (2 * section, releaseShare) };
+    expectBetween ("treble joining bass compresses more, dB added", reduction (1.0f) - reduction (0.0f), 2.5, 6.5);
 }
 
-// The range spans six real units. The gain reduction they were measured at was not stated, so this covers usual depths.
-void testTimingMatchesHardware()
+void testUncompressedDistortion()
 {
-    for (const auto reductionDb : { 6.0f, 9.0f, 11.0f })
+    struct Reference { float levelDb; double secondPercent, thirdPercent; };
+    for (const auto& r : { Reference { -24.0f, 0.03, 0.0 }, Reference { -12.0f, 0.13, 0.0 }, Reference { -6.0f, 0.27, 0.02 },
+                           Reference { 0.0f, 0.52, 0.16 } })
     {
-        const auto times = measureSettling (settingsForReduction (reductionDb, -6.0f, levelDropDb));
-        const auto depth = ", " + whole (reductionDb) + " dB of real level drop, ms";
-        expectBetween ("attack settling time vs hardware range" + depth, times.attackMs, 33.0, 81.0);
-        expectBetween ("release settling time vs hardware range" + depth, times.releaseMs, 449.0, 1670.0);
-    }
-}
-
-void testProgramDependentRelease()
-{
-    // Seconds for gain reduction to fall to the given share of where it started.
-    const auto recover = [] (float reductionDb, double loudSeconds, float share)
-    {
-        const auto unit = makeUnit (settingsForReduction (reductionDb, 0.0f));
-        feedSine (*unit.compressor, kTone, 0.0f, loudSeconds);
-        const auto target = share * unit.cell->getGainReductionDb();
-        int samples = 0;
-        for (; unit.cell->getGainReductionDb() > target; ++samples)
-            feed (*unit.compressor, 0.0f);
-        return samples / kSampleRate;
-    };
-
-    const auto half = recover (10.0f, 4.0, 0.5f);
-    const auto most = recover (10.0f, 4.0, 0.1f);
-    expectBetween ("the release tail is slow: time to 90% / time to half", most / half, 5.0, 20.0);
-    expectBetween ("release after 4 s is this many times slower than after 50 ms", most / recover (10.0f, 0.05, 0.1f), 1.5, 10.0);
-    expectBetween ("release after 20 dB is this many times slower than after 3 dB",
-                   recover (20.0f, 4.0, 0.1f) / recover (3.0f, 4.0, 0.1f), 1.1, 3.0);
-}
-
-// One real unit with no compression. Percentages at 0, +9 and +16 dBu.
-void testUncompressedDistortionMatchesHardware()
-{
-    struct Measurement { float dbu; double hardwarePercent; };
-    for (const auto& m : { Measurement { 0.0f, 0.20 }, Measurement { 9.0f, 0.50 }, Measurement { 16.0f, 0.90 } })
-    {
-        const auto h = harmonics (*make ({}), kTone, kZeroDbuInDbfs + m.dbu);
-        const auto name = "uncompressed at +" + whole (m.dbu) + " dBu";
-        expectNear (name + ", distortion %", distortionPercent (h), m.hardwarePercent, 0.15 * m.hardwarePercent);
-        expectBetween (name + ", 2nd harmonic is strongest: 2nd / 3rd", h[2] / h[3], 2.0, 1000.0);
+        const auto h = harmonics (*make ({}), kTone, r.levelDb, 1.0);
+        const auto name = "uncompressed tone at " + whole (r.levelDb) + " dBFS";
+        expectNear (name + ", 2nd harmonic %", 100.0 * h[2] / h[1], r.secondPercent, 0.15);
+        expectNear (name + ", 3rd harmonic %", 100.0 * h[3] / h[1], r.thirdPercent, 0.1);
         expectNear (name + ", no DC offset", h[0], 0.0, 1.0e-4);
     }
 }
 
-// The same unit at +12 dBu with its meter showing 8 dB of gain reduction.
-void testCompressedDistortionMatchesHardware()
+// The output stops rising near this level however hard it is driven.
+void testCeiling()
 {
-    constexpr float level = kZeroDbuInDbfs + 12.0f;
-    const auto s = settingsForReduction (8.0f, level);
-
-    struct Measurement { double frequency, hardwarePercent; };
-    for (const auto& m : { Measurement { 1000.0, 2.64 }, Measurement { 125.0, 2.13 } })
-    {
-        const auto h = harmonics (*make (s), m.frequency, level);
-        const auto name = "compressing at " + whole (m.frequency) + " Hz";
-        expectNear (name + ", distortion %", distortionPercent (h), m.hardwarePercent, 0.2 * m.hardwarePercent);
-        expectBetween (name + ", 3rd harmonic is strongest: 3rd / 2nd", h[3] / h[2], 2.0, 1000.0);
-        for (size_t odd = 5; odd < h.size(); odd += 2)
-            expectBetween (name + ", long odd series: harmonic " + whole (static_cast<double> (odd)) + " vs 3rd, dB",
-                           toDb (h[odd] / h[3]), -45.0, -10.0);
-    }
+    CompressorSettings s;
+    s.gainDb = 18.0f;
+    expectNear ("ceiling with 18 dB of gain on a full-scale tone, dBFS", toDb (harmonics (*make (s), kTone, 0.0f, 1.0)[1]), 7.5, 0.5);
 }
 
-// Six real units at +4 dBu and 6 dB of gain reduction. The range is from the cleanest unit to the dirtiest.
-void testCompressedDistortionIsWithinUnitRange()
+// The gain follows the wave itself slightly, which distorts bass but leaves higher notes clean.
+void testCompressedDistortion()
 {
-    struct Range { double frequency, low, high; };
-    const auto s = settingsForReduction (6.0f, kZeroDbuInDbfs + 4.0f);
-    for (const auto& r : { Range { 63.0, 0.08, 3.07 }, Range { 125.0, 0.81, 3.35 }, Range { 250.0, 0.75, 3.61 },
-                           Range { 500.0, 0.84, 3.89 }, Range { 1000.0, 0.94, 4.22 } })
-        expectBetween ("6 dB of reduction at " + whole (r.frequency) + " Hz, distortion % vs six units",
-                       distortionPercent (harmonics (*make (s), r.frequency, kZeroDbuInDbfs + 4.0f)), r.low, r.high);
+    struct Reference { double frequency, thirdPercent; };
+    CompressorSettings s;
+    s.peakReduction = 0.564f;
+    for (const auto& r : { Reference { 50.0, 1.73 }, Reference { 100.0, 0.90 }, Reference { 1000.0, 0.11 } })
+    {
+        const auto h = harmonics (*make (s), r.frequency, -12.0f, 2.0);
+        expectNear ("compressing at " + whole (r.frequency) + " Hz, 3rd harmonic %", 100.0 * h[3] / h[1], r.thirdPercent, 0.3);
+    }
 }
 
 void testDirt()
@@ -313,7 +273,8 @@ void testDirt()
     {
         s.dirt = dirt;
         const auto dirty = harmonics (*make (s), kTone, level);
-        expectBetween ("dirt " + whole (dirt) + " distorts more than the step below, ratio", distortionPercent (dirty) / previous, 1.1, 5.0);
+        expectBetween ("dirt " + whole (dirt) + " distorts more than the step below, ratio", distortionPercent (dirty) / previous,
+                       1.1, dirt == 1.0f ? 15.0 : 5.0);  // The first step starts from an almost clean sound.
         expectBetween ("dirt " + whole (dirt) + " roughly keeps the level, change in dB", toDb (dirty[1] / clean[1]), -4.0, 0.5);
         previous = distortionPercent (dirty);
     }
@@ -342,36 +303,28 @@ void testDirt()
     expectBetween ("jumping to full dirt does not click: step / normal step", stepAtSwitch / largestStep, 0.0, 0.5);
 }
 
-// Both sides always share one gain. The balance still moves a little, because the cell's own distortion
-// trims the louder side's peaks. That is under 1.5 dB at a normal level and under 3 dB at full scale.
 void testStereoLink()
 {
-    constexpr float differenceDb = 20.0f;
-    struct Case { float loudDb, toleranceDb; };
-
-    for (const auto& test : { Case { -10.0f, 1.5f }, Case { 0.0f, 3.0f } })
+    constexpr float loudDb = -10.0f, differenceDb = 20.0f;
+    const auto s = settingsForReduction (10.0f, loudDb);
+    for (const auto loudLeft : { true, false })
     {
-        const auto s = settingsForReduction (10.0f, test.loudDb);
-        for (const auto loudLeft : { true, false })
+        const auto c = make (s);
+        auto leftPower = 0.0, rightPower = 0.0;
+        const auto total = static_cast<int> (2.0 * kSampleRate);
+        for (int i = 0; i < total; ++i)
         {
-            const auto quietDb = test.loudDb - differenceDb;
-            const auto unit = makeUnit (s);
-            auto leftPower = 0.0, rightPower = 0.0;
-            const auto total = static_cast<int> (2.0 * kSampleRate);
-            for (int i = 0; i < total; ++i)
-            {
-                auto left = sine (kTone, loudLeft ? test.loudDb : quietDb, i);
-                auto right = sine (kTone, loudLeft ? quietDb : test.loudDb, i);
-                float* channels[] { &left, &right };
-                unit.compressor->process (channels, 2, 1);
-                leftPower += i >= total / 2 ? left * left : 0.0f;
-                rightPower += i >= total / 2 ? right * right : 0.0f;
-            }
-            const auto name = "loud " + std::string (loudLeft ? "left" : "right") + " at " + whole (test.loudDb) + " dBFS";
-            expectNear (name + " turns both sides down by the same amount, dB", unit.cell->getGainReductionDb(), 10.0, 0.2);
-            expectNear (name + ", balance in dB", 10.0 * std::log10 (leftPower / rightPower),
-                        loudLeft ? differenceDb : -differenceDb, test.toleranceDb);
+            auto left = sine (kTone, loudLeft ? loudDb : loudDb - differenceDb, i);
+            auto right = sine (kTone, loudLeft ? loudDb - differenceDb : loudDb, i);
+            float* channels[] { &left, &right };
+            c->process (channels, 2, 1);
+            leftPower += i >= total / 2 ? left * left : 0.0f;
+            rightPower += i >= total / 2 ? right * right : 0.0f;
         }
+        const auto name = "loud " + std::string (loudLeft ? "left" : "right");
+        expectNear (name + " sets the gain of both sides, reduction dB", c->getGainReductionDb(), 10.0, 0.2);
+        expectNear (name + " leaves the balance alone, dB", 10.0 * std::log10 (leftPower / rightPower),
+                    loudLeft ? differenceDb : -differenceDb, 0.1);
     }
 }
 
@@ -391,11 +344,11 @@ int main()
 {
     testStaticCurves();
     testGain();
-    testTimingMatchesHardware();
-    testProgramDependentRelease();
-    testUncompressedDistortionMatchesHardware();
-    testCompressedDistortionMatchesHardware();
-    testCompressedDistortionIsWithinUnitRange();
+    testTiming();
+    testBassAndTrebleAddUp();
+    testUncompressedDistortion();
+    testCeiling();
+    testCompressedDistortion();
     testDirt();
     testStereoLink();
     testRecoversFromBadSamples();

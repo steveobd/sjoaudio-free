@@ -4,18 +4,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace
 {
-// Scales the average of a rectified sine to its peak, so levels read as peak dBFS.
-constexpr auto kAverageToPeak = std::numbers::pi_v<float> / 2.0f;
-
-// The cell passes loud samples less than quiet ones. The gain it gives a sine as a whole is
-// close to the gain it gives a sample at this share of the sine's peak.
-constexpr auto kTypicalShareOfPeak = 8.0f / (3.0f * std::numbers::pi_v<float>);
-
-constexpr float kSilence = 1.0e-6f;  // Keeps the meter's division safe when nothing is playing.
+float onePoleCoefficient (float frequency, double sampleRate)
+{
+    return smoothingCoefficient (1.0 / (2.0 * std::numbers::pi * frequency), sampleRate);
+}
 }
 
 OptoCompressor::OptoCompressor (std::unique_ptr<IGainCell> cellToUse, std::unique_ptr<IAmplifier> amplifierToUse,
@@ -26,9 +23,11 @@ OptoCompressor::OptoCompressor (std::unique_ptr<IGainCell> cellToUse, std::uniqu
 
 void OptoCompressor::prepare (double sampleRate, int, int numChannels)
 {
+    lowBands.resize (static_cast<size_t> (numChannels));
     dcOffsets.resize (static_cast<size_t> (numChannels));
+    bandSplitCoefficient = onePoleCoefficient (model.bandSplitHz, sampleRate);
     detectorCoefficient = smoothingCoefficient (model.detectorSeconds, sampleRate);
-    dcCoefficient = smoothingCoefficient (1.0 / (2.0 * std::numbers::pi * model.dcBlockHz), sampleRate);
+    dcCoefficient = onePoleCoefficient (model.dcBlockHz, sampleRate);
     controlCoefficient = smoothingCoefficient (model.controlSmoothingSeconds, sampleRate);
     cell->prepare (sampleRate);
     reset();
@@ -37,9 +36,11 @@ void OptoCompressor::prepare (double sampleRate, int, int numChannels)
 void OptoCompressor::reset()
 {
     cell->reset();
-    detectorLevel = 0.0f;
+    lowLevel = 0.0f;
+    highLevel = 0.0f;
     gain = targetGain;
     drive = targetDrive;
+    std::fill (lowBands.begin(), lowBands.end(), 0.0f);
     std::fill (dcOffsets.begin(), dcOffsets.end(), 0.0f);
 }
 
@@ -47,23 +48,24 @@ void OptoCompressor::setSettings (const CompressorSettings& newSettings)
 {
     settings = newSettings;
     targetGain = dbToGain (settings.gainDb);
-    targetDrive = 1.0f + model.dirtDrivePerStep * settings.dirt;
+    threshold = thresholdDb();
+    targetDrive = model.dirtDrivePerStep * settings.dirt;
 }
 
-// The settled static curve. Smooth everywhere, and a straight line of the given ratio well above threshold.
+float OptoCompressor::thresholdDb() const
+{
+    if (settings.peakReduction <= 0.0f)
+        return std::numeric_limits<float>::infinity();
+
+    return std::lerp (model.highestThresholdDb, model.lowestThresholdDb, settings.peakReduction);
+}
+
+// Smooth everywhere, and a straight line well above the threshold.
 float OptoCompressor::targetReductionDb() const
 {
-    const auto& curve = model.curves[static_cast<size_t> (settings.mode)];
-    const auto thresholdDb = curve.thresholdDb + (1.0f - settings.peakReduction) * model.peakReductionRangeDb;
-    const auto over = (gainToDb (detectorLevel) - thresholdDb) / curve.kneeDb;
+    const auto over = (gainToDb (lowLevel + highLevel) - threshold) / model.kneeDb;
     const auto softOver = std::max (0.0f, over) + std::log1p (std::exp (-std::abs (over)));
-    return (1.0f - 1.0f / curve.ratio) * curve.kneeDb * softOver;
-}
-
-float OptoCompressor::getGainReductionDb() const
-{
-    const auto sample = kTypicalShareOfPeak * std::max (kSilence, detectorLevel);
-    return -gainToDb (cell->apply (sample) / sample);
+    return model.drivePerDb[static_cast<size_t> (settings.mode)] * model.kneeDb * softOver;
 }
 
 void OptoCompressor::process (float* const* channels, int numChannels, int numSamples)
@@ -73,20 +75,26 @@ void OptoCompressor::process (float* const* channels, int numChannels, int numSa
         gain += controlCoefficient * (targetGain - gain);
         drive += controlCoefficient * (targetDrive - drive);
 
-        auto loudest = 0.0f;
+        auto loudestLow = 0.0f, loudestHigh = 0.0f;
         for (int ch = 0; ch < numChannels; ++ch)
         {
             auto& sample = channels[ch][i];
             sample = std::isfinite (sample) ? sample : 0.0f;  // NaN would stick in the filters.
-            loudest = std::max (loudest, std::abs (sample));
+
+            const auto reduced = sample * cell->getGain();
+            auto& low = lowBands[static_cast<size_t> (ch)];
+            low += bandSplitCoefficient * (reduced - low);
+            loudestLow = std::max (loudestLow, std::abs (low));
+            loudestHigh = std::max (loudestHigh, std::abs (reduced - low));
         }
 
-        detectorLevel += detectorCoefficient * (kAverageToPeak * loudest - detectorLevel);
+        lowLevel += detectorCoefficient * (loudestLow - lowLevel);
+        highLevel += detectorCoefficient * (loudestHigh - highLevel);
         cell->advance (targetReductionDb());
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
-            const auto amplified = amplifier->process (cell->apply (channels[ch][i]) * gain, drive);
+            const auto amplified = amplifier->process (channels[ch][i] * cell->getGain() * gain, drive);
             auto& dc = dcOffsets[static_cast<size_t> (ch)];
             dc += dcCoefficient * (amplified - dc);
             channels[ch][i] = amplified - dc;

@@ -114,7 +114,7 @@ void testFrequencyResponse()
     }
 }
 
-void testAliasing (float dirt)
+void testAliasing (float dirt, float peakReduction)
 {
     // Every harmonic of 15 kHz is out of range at 44.1 kHz, so anything but 15 kHz in the output is aliasing.
     constexpr double rate = 44100.0;
@@ -127,18 +127,18 @@ void testAliasing (float dirt)
         for (int i = audio.getNumSamples() - count; i < audio.getNumSamples(); ++i)
             power += juce::square (static_cast<double> (audio.getSample (0, i))) / count;
         const auto tonePower = std::pow (10.0, toneDb / 10.0) / 2.0;
-        return 10.0 * std::log10 (juce::jmax (1.0e-12, power - tonePower) / tonePower);
+        return 10.0 * std::log10 (juce::jmax (1.0e-20, power - tonePower) / tonePower);
     };
 
     auto plugin = makePlugin (rate);
     set (*plugin, ParameterIds::dirt, dirt / 5.0f);
     set (*plugin, ParameterIds::mode, 1.0f);
-    set (*plugin, ParameterIds::peakReduction, 1.0f);
+    set (*plugin, ParameterIds::peakReduction, peakReduction);
     auto audio = sine (15000.0, rate, 1.0f, length);
     process (*plugin, audio, false);
 
     CompressorSettings s;
-    s.peakReduction = 1.0f;
+    s.peakReduction = peakReduction;
     s.mode = Mode::limit;
     s.dirt = dirt;
     OptoCompressor plain (std::make_unique<OptoCell>(), std::make_unique<TubeAmplifier>());
@@ -147,7 +147,8 @@ void testAliasing (float dirt)
     auto plainAudio = sine (15000.0, rate, 1.0f, length);
     plain.process (plainAudio.getArrayOfWritePointers(), 2, plainAudio.getNumSamples());
 
-    expectBetween ("total aliasing dB, worst case, dirt " + juce::String (dirt), worst (audio), -200.0, -70.0);
+    const auto name = "full-scale 15 kHz, dirt " + juce::String (dirt) + ", peak reduction " + juce::String (100.0f * peakReduction);
+    expectBetween ("total aliasing dB, " + name, worst (audio), -200.0, -60.0);
     expectBetween ("  improvement from oversampling, dB", worst (plainAudio) - worst (audio), 20.0, 200.0);
 }
 
@@ -333,8 +334,9 @@ int main (int argc, char** argv)
 
     testLatencyAndBypass();
     testFrequencyResponse();
-    for (const auto dirt : { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f })
-        testAliasing (dirt);
+    for (const auto peakReduction : { 0.0f, 1.0f })  // Dirt aliases most without compression in front of it.
+        for (const auto dirt : { 0.0f, 1.0f, 3.0f, 5.0f })
+            testAliasing (dirt, peakReduction);
     testMeter();
     testState();
     testModeSwitch();

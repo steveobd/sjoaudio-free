@@ -13,6 +13,6 @@ public:
     virtual void advance (float targetReductionDb) = 0;
     virtual float getGainReductionDb() const = 0;
 
-    // Applies the present gain reduction, and the cell's own distortion, to one sample.
-    virtual float apply (float sample) const = 0;
+    // The same gain reduction as a factor to multiply samples by.
+    virtual float getGain() const = 0;
 };
